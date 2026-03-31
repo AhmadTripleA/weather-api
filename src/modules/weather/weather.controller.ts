@@ -1,4 +1,4 @@
-﻿import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+﻿import { Controller, Get, Headers, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { WeatherService } from './weather.service';
 import { CustomThrottlerGuard } from 'src/common/guards/throttler.guard';
@@ -32,7 +32,10 @@ export class WeatherController {
     example: -74.006,
   })
   @ApiQuery({ name: 'city', required: false, type: String, example: 'Amman' })
-  async getCurrent(@Query() query: WeatherReqDto): Promise<WeatherResDto> {
-    return this.weatherService.getCurrentWeather(query);
+  async getCurrent(
+    @Query() query: WeatherReqDto,
+    @Headers('user-agent') userAgent?: string,
+  ): Promise<WeatherResDto> {
+    return this.weatherService.getCurrentWeather(query, { userAgent });
   }
 }

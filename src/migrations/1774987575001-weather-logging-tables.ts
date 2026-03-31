@@ -6,7 +6,8 @@ export class WeatherLoggingTables1774987575001 implements MigrationInterface {
         await queryRunner.query(`
             CREATE TABLE IF NOT EXISTS weather_provider_call_logs (
                 id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-                provider_id VARCHAR NOT NULL,
+                provider_id VARCHAR(255) NOT NULL,
+                success BOOLEAN NOT NULL DEFAULT false,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         `);
@@ -20,6 +21,7 @@ export class WeatherLoggingTables1774987575001 implements MigrationInterface {
                 longitude DOUBLE PRECISION,
                 provider_id VARCHAR(255) NOT NULL,
                 http_code SMALLINT NOT NULL,
+                success BOOLEAN NOT NULL DEFAULT false,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             );
         `);

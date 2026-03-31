@@ -1,20 +1,27 @@
-﻿import {
+﻿import axios from 'axios';
+import { ConfigService } from '@nestjs/config';
+import {
+  ServiceUnavailableException,
   BadRequestException,
   Injectable,
-  ServiceUnavailableException,
+  Logger,
 } from '@nestjs/common';
+import { Repository } from 'typeorm';
+import { InjectRepository } from '@nestjs/typeorm';
 import { WeatherReqDto } from './dto/weather-req.dto';
 import { WeatherResDto } from './dto/weather-res.dto';
 import { MockWeatherDataProvider } from './providers/mock-weather-data-provider';
 import { WeatherLocationResDataDto } from './dto/weather-location-data.dto';
-import axios from 'axios';
-import { ConfigService } from '@nestjs/config';
 import { IWeatherDataProvider, LocationIQResult } from './interfaces';
 import { RedisService } from '../redis/redis.service';
 import { KeyFormatsUtils } from 'src/common/utils/key-format-utils';
+import { WeatherRequestLogs } from './entities/weather-request-logs.entity';
+import { WeatherProviderCallLogs } from './entities/weather-provider-call-logs.entity';
 
 @Injectable()
 export class WeatherService {
+  private readonly logger = new Logger(WeatherService.name);
+
   // <providerId, providerInstance>
   private readonly providersMap: Record<string, IWeatherDataProvider> = {};
   private readonly providerPriorityList: string[] = [];
@@ -22,6 +29,10 @@ export class WeatherService {
   private readonly _locationIqApiKey: string;
 
   constructor(
+    @InjectRepository(WeatherRequestLogs)
+    private readonly weatherRequestLogsRepository: Repository<WeatherRequestLogs>,
+    @InjectRepository(WeatherProviderCallLogs)
+    private readonly weatherProviderCallLogsRepository: Repository<WeatherProviderCallLogs>,
     private readonly configService: ConfigService,
     private readonly redisService: RedisService,
   ) {
@@ -36,8 +47,21 @@ export class WeatherService {
     );
   }
 
-  async getCurrentWeather(input: WeatherReqDto): Promise<WeatherResDto> {
+  async getCurrentWeather(
+    input: WeatherReqDto,
+    metadata: { userAgent?: string } = {},
+  ): Promise<WeatherResDto> {
+    const providerId = this.fallbackWeatherDataProvider.getProviderId();
+
     if (!input || !this.validateWeatherReq(input)) {
+      this.logWeatherRequest({
+        input,
+        userAgent: metadata.userAgent,
+        providerId,
+        httpCode: 400,
+        success: false,
+      });
+
       throw new BadRequestException(
         'Invalid request data: must provide either city or both latitude and longitude',
       );
@@ -52,12 +76,18 @@ export class WeatherService {
     if (input.city) {
       if (this.fallbackWeatherDataProvider.hasLocationQuerySupport()) {
         weatherData =
-          (await this.redisService.getParsedJson<WeatherLocationResDataDto>(
+          await this.redisService.getParsedJson<WeatherLocationResDataDto>(
             KeyFormatsUtils.weatherDataLocation(input.city),
-          )) ||
-          (await this.fallbackWeatherDataProvider.getCurrentWeatherByLocationQuery(
-            input.city,
-          ));
+          );
+
+        if (!weatherData) {
+          weatherData =
+            await this.fallbackWeatherDataProvider.getCurrentWeatherByLocationQuery(
+              input.city,
+            );
+
+          this.logProviderCall(providerId, !!weatherData);
+        }
 
         // only cache when user has queried correctly by city
         if (
@@ -87,9 +117,19 @@ export class WeatherService {
         await this.fallbackWeatherDataProvider.getCurrentWeatherByCoords(
           latLonPair,
         );
+
+      this.logProviderCall(providerId, !!weatherData);
     }
 
     if (!weatherData) {
+      this.logWeatherRequest({
+        input,
+        userAgent: metadata.userAgent,
+        providerId,
+        httpCode: 503,
+        success: false,
+      });
+
       throw new ServiceUnavailableException(
         'Internal Service Error: Service Unavailable.',
       );
@@ -101,7 +141,55 @@ export class WeatherService {
       timestamp: Date.now(),
     };
 
+    this.logWeatherRequest({
+      input,
+      userAgent: metadata.userAgent,
+      providerId,
+      httpCode: 200,
+      success: true,
+    });
+
     return result;
+  }
+
+  private async logWeatherRequest(params: {
+    input: WeatherReqDto;
+    userAgent?: string;
+    providerId: string;
+    httpCode: number;
+    success: boolean;
+  }): Promise<void> {
+    try {
+      const log: Partial<WeatherRequestLogs> = {
+        user_agent: params.userAgent || 'unknown',
+        location_query: params.input?.city || null,
+        latitude: params.input?.latitude ?? null,
+        longitude: params.input?.longitude ?? null,
+        provider_id: params.providerId,
+        http_code: params.httpCode,
+        success: params.success,
+      };
+
+      await this.weatherRequestLogsRepository.save(log);
+    } catch (error) {
+      this.logger.warn(`Failed to write weather request log: ${String(error)}`);
+    }
+  }
+
+  private async logProviderCall(
+    providerId: string,
+    success: boolean,
+  ): Promise<void> {
+    try {
+      const log: Partial<WeatherProviderCallLogs> = {
+        provider_id: providerId,
+        success,
+      };
+
+      await this.weatherProviderCallLogsRepository.save(log);
+    } catch (error) {
+      this.logger.warn(`Failed to write provider call log: ${String(error)}`);
+    }
   }
 
   private validateWeatherReq(data: WeatherReqDto): boolean {

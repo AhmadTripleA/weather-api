@@ -1,4 +1,4 @@
-import { WeatherProvider } from 'src/modules/weather-provider/weather-provider.entity';
+import { WeatherProvider } from '../../weather-provider/weather-provider.entity';
 import {
   Column,
   Entity,
@@ -10,7 +10,6 @@ import {
 @Entity('weather_provider_call_logs')
 export class WeatherProviderCallLogs {
   @PrimaryGeneratedColumn('uuid')
-  @Column({ type: 'uuid', primary: true })
   id: string;
 
   @Column({ type: 'varchar', nullable: false })
@@ -18,6 +17,9 @@ export class WeatherProviderCallLogs {
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
   created_at: Date;
+
+  @Column({ type: 'boolean', nullable: false, default: false })
+  success: boolean;
 
   // **Relations**
 
