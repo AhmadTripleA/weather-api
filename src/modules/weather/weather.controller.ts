@@ -1,0 +1,38 @@
+﻿import { Controller, Get, Query, UseGuards } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
+import { WeatherService } from './weather.service';
+import { CustomThrottlerGuard } from 'src/common/guards/throttler.guard';
+import { WeatherReqDto } from './dto/weather-req.dto';
+import {
+  ApiOkResponse,
+  ApiQuery,
+  ApiTags,
+} from '@nestjs/swagger';
+import { WeatherResDto } from './dto/weather-res.dto';
+
+@ApiTags('weather')
+@Controller('weather')
+export class WeatherController {
+  constructor(private readonly weatherService: WeatherService) {}
+
+  @Get()
+  @UseGuards(CustomThrottlerGuard)
+  @Throttle({ strict: { ttl: 60, limit: 25 } })
+  @ApiOkResponse({ type: WeatherResDto })
+  @ApiQuery({
+    name: 'latitude',
+    required: false,
+    type: Number,
+    example: 40.7128,
+  })
+  @ApiQuery({
+    name: 'longitude',
+    required: false,
+    type: Number,
+    example: -74.006,
+  })
+  @ApiQuery({ name: 'city', required: false, type: String, example: 'Amman' })
+  async getCurrent(@Query() query: WeatherReqDto): Promise<WeatherResDto> {
+    return this.weatherService.getCurrentWeather(query);
+  }
+}
