@@ -1,0 +1,46 @@
+version: '3.8'
+
+services:
+  # --- PostgreSQL Database ---
+  postgres-db:
+    image: postgres:15
+    container_name: weather-postgres
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  # --- Redis Cache ---
+  redis-cache:
+    image: redis:alpine
+    container_name: weather-redis
+    restart: always
+    ports:
+      - "6379:6379"
+
+  # --- Your NestJS API ---
+  api-service:
+    build: .
+    container_name: weather-api
+    restart: always
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres-db
+      - redis-cache
+    env_file:
+      - .env
+    environment:
+      PORT: 3000
+      NODE_ENV: production
+      DB_HOST: postgres-db
+      REDIS_URL: redis://redis-cache:6379
+
+# Define persistent storage for the database
+volumes:
+  pgdata:

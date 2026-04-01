@@ -7,6 +7,9 @@ export class WeatherProvider {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
+  @Column({ type: 'varchar', nullable: false, length: 100, unique: true })
+  code: string;
+
   @Column({ type: 'varchar', nullable: false, length: 255 })
   label: string;
 
@@ -15,9 +18,6 @@ export class WeatherProvider {
 
   @Column({ type: 'boolean', nullable: false, default: true })
   active: boolean;
-
-  @Column({ type: 'boolean', nullable: false, default: false })
-  is_primary: boolean;
 
   // **Relations**
 

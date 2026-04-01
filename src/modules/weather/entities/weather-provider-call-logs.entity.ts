@@ -12,7 +12,7 @@ export class WeatherProviderCallLogs {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ type: 'varchar', nullable: false })
+  @Column({ type: 'uuid', nullable: false })
   provider_id: string;
 
   @Column({ type: 'timestamp', default: () => 'CURRENT_TIMESTAMP' })
@@ -21,9 +21,12 @@ export class WeatherProviderCallLogs {
   @Column({ type: 'boolean', nullable: false, default: false })
   success: boolean;
 
+  @Column({ type: 'text', nullable: true })
+  error_message?: string | null;
+
   // **Relations**
 
-  @JoinColumn({ name: 'provider_id', referencedColumnName: 'id' })
-  @ManyToOne(() => WeatherProvider, (provider) => provider.call_logs)
+  @JoinColumn({ name: 'provider_id' })
+  @ManyToOne(() => WeatherProvider, (provider) => provider.call_logs, { onDelete: 'CASCADE' })
   provider: WeatherProvider;
 }

@@ -32,6 +32,7 @@ export class WeatherLocationResDataDto {
   location: {
     latitude: number;
     longitude: number;
+    city?: string;
     // any additional info per provider
     [key: string]: any;
   };

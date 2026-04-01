@@ -1,63 +1,38 @@
-﻿import axios from 'axios';
-import { ConfigService } from '@nestjs/config';
 import {
-  ServiceUnavailableException,
   BadRequestException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import { Repository } from 'typeorm';
-import { InjectRepository } from '@nestjs/typeorm';
+import { AxiosError } from 'axios';
 import { WeatherReqDto } from './dto/weather-req.dto';
 import { WeatherResDto } from './dto/weather-res.dto';
-import { MockWeatherDataProvider } from './providers/mock-weather-data-provider';
 import { WeatherLocationResDataDto } from './dto/weather-location-data.dto';
-import { IWeatherDataProvider, LocationIQResult } from './interfaces';
+import { IWeatherDataProvider } from '../weather-provider-registry/interfaces';
+import { WeatherLoggingService } from './providers/weather-logging.service';
+import { WeatherProviderRegistryService } from '../weather-provider-registry/weather-provider-registry.service';
 import { RedisService } from '../redis/redis.service';
 import { KeyFormatsUtils } from 'src/common/utils/key-format-utils';
-import { WeatherRequestLogs } from './entities/weather-request-logs.entity';
-import { WeatherProviderCallLogs } from './entities/weather-provider-call-logs.entity';
 
 @Injectable()
 export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
 
-  // <providerId, providerInstance>
-  private readonly providersMap: Record<string, IWeatherDataProvider> = {};
-  private readonly providerPriorityList: string[] = [];
-  private readonly fallbackWeatherDataProvider: IWeatherDataProvider;
-  private readonly _locationIqApiKey: string;
-
   constructor(
-    @InjectRepository(WeatherRequestLogs)
-    private readonly weatherRequestLogsRepository: Repository<WeatherRequestLogs>,
-    @InjectRepository(WeatherProviderCallLogs)
-    private readonly weatherProviderCallLogsRepository: Repository<WeatherProviderCallLogs>,
-    private readonly configService: ConfigService,
+    private readonly providerRegistry: WeatherProviderRegistryService,
+    private readonly weatherLoggingService: WeatherLoggingService,
     private readonly redisService: RedisService,
-  ) {
-    this.fallbackWeatherDataProvider = new MockWeatherDataProvider();
-
-    this.providersMap[this.fallbackWeatherDataProvider.getProviderId()] =
-      this.fallbackWeatherDataProvider;
-
-    this._locationIqApiKey = this.configService.get<string>(
-      'LOCATION_IQ_API_KEY',
-      '',
-    );
-  }
+  ) {}
 
   async getCurrentWeather(
     input: WeatherReqDto,
     metadata: { userAgent?: string } = {},
   ): Promise<WeatherResDto> {
-    const providerId = this.fallbackWeatherDataProvider.getProviderId();
-
     if (!input || !this.validateWeatherReq(input)) {
-      this.logWeatherRequest({
+      this.weatherLoggingService.logWeatherRequest({
         input,
         userAgent: metadata.userAgent,
-        providerId,
+        providerId: null,
         httpCode: 400,
         success: false,
       });
@@ -67,171 +42,142 @@ export class WeatherService {
       );
     }
 
-    let weatherData: WeatherLocationResDataDto | null = null;
-    const latLonPair = {
-      latitude: input.latitude || 0,
-      longitude: input.longitude || 0,
-    };
+    const providersToTry = await this.providerRegistry.getAllProviders();
 
-    if (input.city) {
-      if (this.fallbackWeatherDataProvider.hasLocationQuerySupport()) {
-        weatherData =
-          await this.redisService.getParsedJson<WeatherLocationResDataDto>(
-            KeyFormatsUtils.weatherDataLocation(input.city),
-          );
+    let badRequestCode: number = 0; // 0 is false
+    for (const provider of providersToTry) {
+      if (input.city && !provider.hasLocationQuerySupport()) {
+        continue;
+      }
+
+      const providerCode = provider.getProviderCode();
+      try {
+        let weatherData = input.city
+          ? await this.redisService.getParsedJson<WeatherLocationResDataDto>(
+              KeyFormatsUtils.weatherDataLocation(input.city, providerCode),
+            )
+          : await this.fetchWeatherFromProvider(provider, input);
 
         if (!weatherData) {
-          weatherData =
-            await this.fallbackWeatherDataProvider.getCurrentWeatherByLocationQuery(
-              input.city,
-            );
-
-          this.logProviderCall(providerId, !!weatherData);
+          // incase city cache failed
+          weatherData = await this.fetchWeatherFromProvider(provider, input);
         }
 
-        // only cache when user has queried correctly by city
+        this.weatherLoggingService.logProviderCall(providerCode, true);
+
+        const result: WeatherResDto = {
+          data: weatherData,
+          provider: provider.getProviderLabel(),
+          timestamp: Date.now(),
+        };
+
+        // ** Success case
+
         if (
-          weatherData &&
+          input.city &&
           weatherData.location.city &&
-          input.city.toLowerCase().trim() ===
-            weatherData.location.city.toLowerCase().trim()
+          input.city === weatherData.location.city.toLowerCase()
         ) {
-          await this.redisService.set(
-            KeyFormatsUtils.weatherDataLocation(input.city),
+          // cache possibly common case
+          this.redisService.set(
+            KeyFormatsUtils.weatherDataLocation(input.city, providerCode),
             JSON.stringify(weatherData),
             300, // 5 minutes
           );
         }
-      } else {
-        const { latitude, longitude } = await this.extractLocationPairFromQuery(
-          input.city,
+
+        this.weatherLoggingService.logWeatherRequest({
+          input,
+          userAgent: metadata.userAgent,
+          providerId: providerCode,
+          httpCode: 200,
+          success: true,
+        });
+
+        return result;
+      } catch (error) {
+        let failureReason =
+          error instanceof Error
+            ? error.message.slice(0, 1000)
+            : 'Unknown provider error';
+
+        if (error instanceof AxiosError && error.status) {
+          // user probably sent incorrect lat/long or incorrect city name
+          if (error.status == 400 || error.status == 404) {
+            badRequestCode = error.status;
+            this.weatherLoggingService.logWeatherRequest({
+              input,
+              userAgent: metadata.userAgent,
+              providerId: providerCode,
+              httpCode: error.status,
+              success: false,
+            });
+          }
+        }
+
+        this.weatherLoggingService.logProviderCall(
+          providerCode,
+          false,
+          failureReason,
         );
 
-        latLonPair.latitude = latitude;
-        latLonPair.longitude = longitude;
+        this.logger.warn(`Provider ${providerCode} failed: ${failureReason}`);
       }
     }
 
-    if (!weatherData) {
-      weatherData =
-        await this.fallbackWeatherDataProvider.getCurrentWeatherByCoords(
-          latLonPair,
-        );
+    // ** Failed cases
 
-      this.logProviderCall(providerId, !!weatherData);
-    }
-
-    if (!weatherData) {
-      this.logWeatherRequest({
+    if (badRequestCode != 0) {
+      this.weatherLoggingService.logWeatherRequest({
         input,
         userAgent: metadata.userAgent,
-        providerId,
+        providerId: null,
+        httpCode: badRequestCode,
+        success: false,
+      });
+      throw new BadRequestException('Invalid input data provided.');
+    } else {
+      this.weatherLoggingService.logWeatherRequest({
+        input,
+        userAgent: metadata.userAgent,
+        providerId: null,
         httpCode: 503,
         success: false,
       });
-
-      throw new ServiceUnavailableException(
-        'Internal Service Error: Service Unavailable.',
-      );
-    }
-
-    const result: WeatherResDto = {
-      data: weatherData,
-      provider: this.fallbackWeatherDataProvider.getProviderLabel(),
-      timestamp: Date.now(),
-    };
-
-    this.logWeatherRequest({
-      input,
-      userAgent: metadata.userAgent,
-      providerId,
-      httpCode: 200,
-      success: true,
-    });
-
-    return result;
-  }
-
-  private async logWeatherRequest(params: {
-    input: WeatherReqDto;
-    userAgent?: string;
-    providerId: string;
-    httpCode: number;
-    success: boolean;
-  }): Promise<void> {
-    try {
-      const log: Partial<WeatherRequestLogs> = {
-        user_agent: params.userAgent || 'unknown',
-        location_query: params.input?.city || null,
-        latitude: params.input?.latitude ?? null,
-        longitude: params.input?.longitude ?? null,
-        provider_id: params.providerId,
-        http_code: params.httpCode,
-        success: params.success,
-      };
-
-      await this.weatherRequestLogsRepository.save(log);
-    } catch (error) {
-      this.logger.warn(`Failed to write weather request log: ${String(error)}`);
-    }
-  }
-
-  private async logProviderCall(
-    providerId: string,
-    success: boolean,
-  ): Promise<void> {
-    try {
-      const log: Partial<WeatherProviderCallLogs> = {
-        provider_id: providerId,
-        success,
-      };
-
-      await this.weatherProviderCallLogsRepository.save(log);
-    } catch (error) {
-      this.logger.warn(`Failed to write provider call log: ${String(error)}`);
+      throw new ServiceUnavailableException({
+        message: 'Service temporarily unavailable.',
+      });
     }
   }
 
   private validateWeatherReq(data: WeatherReqDto): boolean {
     if (data.city) {
-      // fail if all 3 are provided
       return data.latitude === undefined && data.longitude === undefined;
-    } else {
-      return data.latitude !== undefined && data.longitude !== undefined;
     }
+    return data.latitude !== undefined && data.longitude !== undefined;
   }
-  private async extractLocationPairFromQuery(query: string): Promise<{
-    latitude: number;
-    longitude: number;
-  }> {
-    const result = { latitude: 0, longitude: 0 };
 
-    try {
-      const res = await axios.get<LocationIQResult[]>(
-        `https://us1.locationiq.com/v1/search`,
-        {
-          headers: {
-            accept: 'application/json',
-          },
-          params: {
-            key: this._locationIqApiKey,
-            q: query,
-            format: 'json',
-            limit: 1,
-          },
-        },
+  private async fetchWeatherFromProvider(
+    provider: IWeatherDataProvider,
+    input: WeatherReqDto,
+  ): Promise<WeatherLocationResDataDto> {
+    if (input.city) {
+      const weatherData = await provider.getCurrentWeatherByLocationQuery(
+        input.city,
       );
 
-      if (res.data && res.data.length) {
-        const location = res.data[0];
-        result.latitude = location.lat ? parseFloat(location.lat) : 0;
-        result.longitude = location.lon ? parseFloat(location.lon) : 0;
+      if (!weatherData) {
+        throw new ServiceUnavailableException(
+          `${provider.getProviderCode()} returned empty weather data.`,
+        );
       }
-    } catch (error) {
-      // soft fail and log for debugging
-      console.error('Error fetching location data from LocationIQ:', error);
+
+      return weatherData;
     }
 
-    return result;
+    return provider.getCurrentWeatherByCoords({
+      latitude: input.latitude!,
+      longitude: input.longitude!,
+    });
   }
 }

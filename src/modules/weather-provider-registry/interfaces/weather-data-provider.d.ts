@@ -1,4 +1,4 @@
-import { WeatherLocationResDataDto } from '../dto/weather-location-data.dto';
+import { WeatherLocationResDataDto } from '../../weather/dto/weather-location-data.dto';
 
 export interface IWeatherDataProvider {
   getCurrentWeatherByCoords({
@@ -15,7 +15,7 @@ export interface IWeatherDataProvider {
 
   getProviderLabel(): string;
 
-  getProviderId(): string;
+  getProviderCode(): string;
 
   hasLocationQuerySupport(): boolean | Promise<boolean>;
 

@@ -1,5 +1,5 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { Type } from 'class-transformer';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { Transform, Type } from 'class-transformer';
 import { IsNumber, IsOptional, IsString } from 'class-validator';
 
 export class WeatherReqDto {
@@ -18,5 +18,6 @@ export class WeatherReqDto {
   @ApiPropertyOptional({ example: 'Amman' })
   @IsOptional()
   @IsString()
+  @Transform(({ value }) => value.toLowerCase())
   city?: string;
 }

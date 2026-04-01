@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { IWeatherDataProvider } from '../interfaces/weather-data-provider';
-import { WeatherLocationResDataDto } from '../dto/weather-location-data.dto';
+import { WeatherLocationResDataDto } from '../../weather/dto/weather-location-data.dto';
 
 @Injectable()
 export class MockWeatherDataProvider implements IWeatherDataProvider {
@@ -36,7 +36,7 @@ export class MockWeatherDataProvider implements IWeatherDataProvider {
     return 'Mock Weather Provider';
   }
 
-  getProviderId(): string {
+  getProviderCode(): string {
     return 'mock';
   }
 

@@ -1,7 +1,7 @@
 ﻿import { Controller, Get, Headers, Query, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { WeatherService } from './weather.service';
-import { CustomThrottlerGuard } from 'src/common/guards/throttler.guard';
+import { CustomThrottlerGuard } from '../../common/guards/throttler.guard';
 import { WeatherReqDto } from './dto/weather-req.dto';
 import {
   ApiOkResponse,

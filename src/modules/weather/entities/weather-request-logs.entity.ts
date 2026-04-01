@@ -24,8 +24,8 @@ export class WeatherRequestLogs {
   @Column({ type: 'float', nullable: true })
   longitude?: number | null;
 
-  @Column({ type: 'varchar', nullable: false })
-  provider_id: string;
+  @Column({ type: 'uuid', nullable: true })
+  provider_id?: string | null;
 
   @Column({ type: 'int2', nullable: false })
   http_code: number;
@@ -38,7 +38,7 @@ export class WeatherRequestLogs {
 
   // **Relations**
 
-  @JoinColumn({ name: 'provider_id', referencedColumnName: 'id' })
-  @ManyToOne(() => WeatherProvider, (provider) => provider.request_logs)
+  @JoinColumn({ name: 'provider_id' })
+  @ManyToOne(() => WeatherProvider, (provider) => provider.request_logs, { onDelete: 'SET NULL' })
   provider: WeatherProvider;
 }
