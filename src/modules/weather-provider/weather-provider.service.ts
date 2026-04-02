@@ -88,6 +88,7 @@ export class WeatherProviderService {
 
     if (provider.order === 0) {
       // Already current primary; nothing to change except ensure unique ordering.
+      this.publishProviderReorder() // sanity check
       return provider;
     }
 
@@ -121,59 +122,6 @@ export class WeatherProviderService {
     });
   }
 
-  async reorderProviders(
-    dto: ReorderWeatherProvidersDto,
-  ): Promise<WeatherProvider[]> {
-    await this.syncRegisteredProviders();
-
-    const requestedCodes = dto.providerCodes.map((providerCode) =>
-      providerCode.trim().toLowerCase(),
-    );
-
-    if (!requestedCodes.length) {
-      throw new BadRequestException('At least one provider code is required.');
-    }
-
-    const registeredCodes = new Set(this.providerRegistry.getDefaultOrder());
-    const unknownCodes = requestedCodes.filter(
-      (providerCode) => !registeredCodes.has(providerCode),
-    );
-
-    if (unknownCodes.length) {
-      throw new BadRequestException(
-        'Unknown codes: ' + unknownCodes.join(', ')
-      );
-    }
-
-    const allProviders = await this.findAll();
-    const remainingCodes = allProviders
-      .map((provider) => provider.code)
-      .filter((providerCode) => !requestedCodes.includes(providerCode));
-    const finalOrder = [...requestedCodes, ...remainingCodes];
-
-    const providersByCode = new Map(
-      allProviders.map((provider) => [provider.code, provider]),
-    );
-
-    const reorderedProviders = finalOrder
-      .map((providerCode, index) => {
-        const provider = providersByCode.get(providerCode);
-        if (!provider) {
-          return null;
-        }
-
-        provider.order = index;
-        provider.active = true;
-        return provider;
-      })
-      .filter((provider): provider is WeatherProvider => !!provider);
-
-    await this.providerRepository.save(reorderedProviders);
-    await this.publishProviderReorder();
-
-    return reorderedProviders;
-  }
-
   private async syncRegisteredProviders(): Promise<void> {
     const existingProviders = await this.providerRepository.find();
     const existingProvidersByCode = new Map(
@@ -181,38 +129,43 @@ export class WeatherProviderService {
     );
 
     const providersToSave: WeatherProvider[] = [];
-    this.providerRegistry.getRegisteredProviders().forEach((provider, index) => {
-      const existingProvider = existingProvidersByCode.get(
-        provider.getProviderCode(),
-      );
-
-      if (!existingProvider) {
-        providersToSave.push(
-          this.providerRepository.create({
-            code: provider.getProviderCode(),
-            label: provider.getProviderLabel(),
-            order: index,
-            active: true,
-          }),
+    (await this.providerRegistry.getAllProviders()).forEach(
+      (provider, index) => {
+        const existingProvider = existingProvidersByCode.get(
+          provider.getProviderCode(),
         );
-        return;
-      }
 
-      let didChange = false;
-      if (existingProvider.label !== provider.getProviderLabel()) {
-        existingProvider.label = provider.getProviderLabel();
-        didChange = true;
-      }
+        if (!existingProvider) {
+          providersToSave.push(
+            this.providerRepository.create({
+              code: provider.getProviderCode(),
+              label: provider.getProviderLabel(),
+              order: index,
+              active: true,
+            }),
+          );
+          return;
+        }
 
-      if (existingProvider.order === undefined || existingProvider.order === null) {
-        existingProvider.order = index;
-        didChange = true;
-      }
+        let didChange = false;
+        if (existingProvider.label !== provider.getProviderLabel()) {
+          existingProvider.label = provider.getProviderLabel();
+          didChange = true;
+        }
 
-      if (didChange) {
-        providersToSave.push(existingProvider);
-      }
-    });
+        if (
+          existingProvider.order === undefined ||
+          existingProvider.order === null
+        ) {
+          existingProvider.order = index;
+          didChange = true;
+        }
+
+        if (didChange) {
+          providersToSave.push(existingProvider);
+        }
+      },
+    );
 
     if (providersToSave.length) {
       await this.providerRepository.save(providersToSave);

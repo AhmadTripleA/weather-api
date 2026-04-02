@@ -35,9 +35,10 @@ import { RedisModule } from '../redis/redis.module';
     ThrottlerModule.forRoot({
       throttlers: [
         {
-          ttl: 60,
-          limit: 100,
-          blockDuration: 30,
+          name: 'strict',
+          ttl: 60 * 1000,
+          limit: 10,
+          blockDuration: 30 * 1000,
         },
       ],
     }),

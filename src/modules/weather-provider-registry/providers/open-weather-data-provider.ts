@@ -3,29 +3,9 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { WeatherLocationResDataDto } from '../../weather/dto/weather-location-data.dto';
 import { IWeatherDataProvider } from '../interfaces/weather-data-provider';
+import { OpenWeatherResponse } from '../interfaces';
 
-type OpenWeatherResponse = {
-  coord?: {
-    lon?: number;
-    lat?: number;
-  };
-  weather?: Array<{
-    main?: string;
-    description?: string;
-  }>;
-  main?: {
-    temp?: number;
-    humidity?: number;
-    feels_like?: number;
-  };
-  wind?: {
-    speed?: number;
-  };
-  sys?: {
-    country?: string;
-  };
-  name?: string;
-};
+
 
 @Injectable()
 export class OpenWeatherDataProvider implements IWeatherDataProvider {
@@ -72,10 +52,29 @@ export class OpenWeatherDataProvider implements IWeatherDataProvider {
     status: string;
     details?: Record<string, any>;
   }> {
-    return {
-      is_up: !!this.apiKey,
-      status: this.apiKey ? 'up' : 'missing_api_key',
-    };
+    if (!this.apiKey) {
+      return {
+        is_up: false,
+        status: 'missing_api_key',
+      };
+    }
+
+    try {
+      // open weather has no /status or /health calls
+      await this.fetchWeather({ lat: 0, lon: 0 });
+      return {
+        is_up: true,
+        status: 'up',
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'unknown_error';
+      return {
+        is_up: false,
+        status: 'unavailable',
+        details: { error: message },
+      };
+    }
   }
 
   private async fetchWeather(
@@ -83,7 +82,7 @@ export class OpenWeatherDataProvider implements IWeatherDataProvider {
   ): Promise<WeatherLocationResDataDto> {
     if (!this.apiKey) {
       throw new ServiceUnavailableException(
-        'OpenWeather API key is not configured.',
+        'OpenWeather is not configured.',
       );
     }
 

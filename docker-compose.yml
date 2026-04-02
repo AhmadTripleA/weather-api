@@ -1,11 +1,10 @@
-version: '3.8'
-
 services:
-  # --- PostgreSQL Database ---
   postgres-db:
     image: postgres:15
     container_name: weather-postgres
     restart: always
+    env_file:
+      - .env
     environment:
       POSTGRES_USER: ${DB_USERNAME}
       POSTGRES_PASSWORD: ${DB_PASSWORD}
@@ -14,16 +13,41 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    # healthchecks are new to me, thank god for AI
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USERNAME} -d ${DB_NAME}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  # --- Redis Cache ---
   redis-cache:
     image: redis:alpine
     container_name: weather-redis
     restart: always
     ports:
       - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  # --- Your NestJS API ---
+  # Run migrations at the start of deployment (optional, but good for plug-in-play deployments)
+  migrate:
+    build: .
+    container_name: weather-migrate
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      DB_HOST: postgres-db
+      DB_PORT: 5432
+    command: sh -c "npm run migration:run"
+    restart: "no"
+
   api-service:
     build: .
     container_name: weather-api
@@ -31,16 +55,21 @@ services:
     ports:
       - "3000:3000"
     depends_on:
-      - postgres-db
-      - redis-cache
+      postgres-db:
+        condition: service_healthy
+      redis-cache:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     env_file:
       - .env
     environment:
       PORT: 3000
       NODE_ENV: production
       DB_HOST: postgres-db
+      DB_PORT: 5432
       REDIS_URL: redis://redis-cache:6379
 
-# Define persistent storage for the database
+# DB storage volume
 volumes:
   pgdata:

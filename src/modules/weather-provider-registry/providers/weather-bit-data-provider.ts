@@ -3,25 +3,7 @@ import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { WeatherLocationResDataDto } from '../../weather/dto/weather-location-data.dto';
 import { IWeatherDataProvider } from '../interfaces/weather-data-provider';
-
-type WeatherBitEntry = {
-  weather?: {
-    description?: string;
-    code?: number;
-  };
-  temp?: number;
-  rh?: number;
-  app_temp?: number;
-  wind_spd?: number;
-  lat?: number;
-  lon?: number;
-  city_name?: string;
-  country_code?: string;
-};
-
-type WeatherBitResponse = {
-  data?: WeatherBitEntry[];
-};
+import { WeatherBitResponse } from '../interfaces/third-party-response';
 
 @Injectable()
 export class WeatherBitDataProvider implements IWeatherDataProvider {
@@ -68,10 +50,43 @@ export class WeatherBitDataProvider implements IWeatherDataProvider {
     status: string;
     details?: Record<string, any>;
   }> {
-    return {
-      is_up: !!this.apiKey,
-      status: this.apiKey ? 'up' : 'missing_api_key',
-    };
+    if (!this.apiKey) {
+      return {
+        is_up: false,
+        status: 'missing_api_key',
+      };
+    }
+
+    try {
+      // Weatherbit doesn't have a /status or /health endpoints
+      const response = await axios.get(
+        'https://api.weatherbit.io/v2.0/subscription/usage',
+        {
+          params: {
+            key: this.apiKey,
+          },
+          timeout: this.timeoutMs,
+        },
+      );
+
+      const successful = response.status >= 200 && response.status < 300;
+      return {
+        is_up: successful,
+        status: successful ? 'up' : `error: ${response.status}`,
+        details: {
+          statusCode: response.status,
+          statusText: response.statusText,
+        },
+      };
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'unknown_error';
+      return {
+        is_up: false,
+        status: 'unavailable',
+        details: { error: message },
+      };
+    }
   }
 
   private async fetchWeather(
@@ -79,7 +94,7 @@ export class WeatherBitDataProvider implements IWeatherDataProvider {
   ): Promise<WeatherLocationResDataDto> {
     if (!this.apiKey) {
       throw new ServiceUnavailableException(
-        'Weatherbit API key is not configured.',
+        'Weatherbit is not configured.',
       );
     }
 

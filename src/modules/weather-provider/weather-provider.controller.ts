@@ -32,37 +32,39 @@ export class WeatherProviderController {
     return this.weatherProviderService.findAll();
   }
 
-  @Patch('order')
-  @ApiOkResponse({ type: WeatherProvider, isArray: true })
-  reorder(
-    @Body() dto: ReorderWeatherProvidersDto,
-  ): Promise<WeatherProvider[]> {
-    return this.weatherProviderService.reorderProviders(dto);
-  }
-
   @Get('health')
   @ApiOkResponse({ description: 'Provider health check result' })
   @ApiQuery({
-    name: 'provider_name',
+    name: 'provider_code',
     required: true,
     type: String,
-    example: 'open-weather',
+    example: 'weatherbit',
   })
-  async checkProviderHealth(@Query('provider_name') providerName: string) {
-    if (!providerName) {
-      throw new BadRequestException('provider_name is required');
+  async checkProviderHealth(@Query('provider_code') providerCode: string) {
+    if (!providerCode) {
+      throw new BadRequestException('provider_code is required');
     }
 
-    const provider = this.providerRegistryService.getProviderByCode(providerName);
+    const provider =
+      this.providerRegistryService.getProviderByCode(providerCode);
     if (!provider) {
-      throw new NotFoundException(`Provider not found: ${providerName}`);
+      throw new NotFoundException(`Provider not found: ${providerCode}`);
     }
 
     return await provider.getHealthCheck();
   }
 
+  // Typically we would have an @Roles('admin') in here, but authentication is not done yet
   @Patch(':id/primary')
-  @ApiOkResponse({ type: WeatherProvider })
+  @ApiOkResponse({
+    example: {
+      id: '8ef79e60-af0a-42e0-a02c-acf995d004de',
+      code: 'weatherbit',
+      label: 'Weatherbit',
+      order: 0,
+      active: true,
+    },
+  })
   @ApiNotFoundResponse({ example: { message: 'Not Found' } })
   setPrimary(@Param('id') id: string): Promise<WeatherProvider | null> {
     return this.weatherProviderService.updatePrimaryProvider(id);

@@ -18,6 +18,6 @@ export class WeatherReqDto {
   @ApiPropertyOptional({ example: 'Amman' })
   @IsOptional()
   @IsString()
-  @Transform(({ value }) => value.toLowerCase())
+  @Transform(({ value }) => value?.toLowerCase())
   city?: string;
 }

@@ -17,7 +17,7 @@ export class WeatherController {
 
   @Get()
   @UseGuards(CustomThrottlerGuard)
-  @Throttle({ strict: { ttl: 60, limit: 25 } })
+  @Throttle({ strict: { ttl: 60 * 1000, limit: 25, blockDuration: 30 * 1000 } })
   @ApiOkResponse({ type: WeatherResDto })
   @ApiQuery({
     name: 'latitude',

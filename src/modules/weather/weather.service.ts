@@ -4,6 +4,7 @@ import {
   Logger,
   ServiceUnavailableException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { AxiosError } from 'axios';
 import { WeatherReqDto } from './dto/weather-req.dto';
 import { WeatherResDto } from './dto/weather-res.dto';
@@ -18,11 +19,22 @@ import { KeyFormatsUtils } from 'src/common/utils/key-format-utils';
 export class WeatherService {
   private readonly logger = new Logger(WeatherService.name);
 
+  private readonly providerTryLimit: number;
+
   constructor(
     private readonly providerRegistry: WeatherProviderRegistryService,
     private readonly weatherLoggingService: WeatherLoggingService,
     private readonly redisService: RedisService,
-  ) {}
+    private readonly configService: ConfigService,
+  ) {
+    const configuredLimit = Number(
+      this.configService.get<string>('WEATHER_PROVIDER_TRY_LIMIT', '2'),
+    );
+    this.providerTryLimit =
+      Number.isInteger(configuredLimit) && configuredLimit > 0
+        ? configuredLimit
+        : 2;
+  }
 
   async getCurrentWeather(
     input: WeatherReqDto,
@@ -42,10 +54,14 @@ export class WeatherService {
       );
     }
 
-    const providersToTry = await this.providerRegistry.getAllProviders();
+    const availableProviders = await this.providerRegistry.getAllProviders();
 
+    let index = 0;
     let badRequestCode: number = 0; // 0 is false
-    for (const provider of providersToTry) {
+    for (const provider of availableProviders) {
+      if (index++ >= this.providerTryLimit) 
+        break;
+
       if (input.city && !provider.hasLocationQuerySupport()) {
         continue;
       }

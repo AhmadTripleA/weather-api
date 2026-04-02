@@ -15,9 +15,6 @@ import { WeatherProviderRegistryService } from './weather-provider-registry.serv
     WeatherProviderRegistryService,
   ],
   exports: [
-    OpenWeatherDataProvider,
-    WeatherBitDataProvider,
-    MockWeatherDataProvider,
     WeatherProviderRegistryService,
   ],
 })
